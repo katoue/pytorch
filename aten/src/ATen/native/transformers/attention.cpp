@@ -12,6 +12,7 @@
 #include <ATen/TensorSubclassLikeUtils.h>
 #include <ATen/native/transformers/attention.h>
 #include <ATen/native/transformers/sdp_utils_cpp.h>
+#include <ATen/native/transformers/fused_attention_kernels.h>
 #include <c10/util/typeid.h>
 #include <c10/core/DeviceType.h>
 #include <c10/core/SymInt.h>
@@ -156,10 +157,13 @@ Tensor transform0213_gemm_nt_bias(
     return NestedTensor_times_Tensor_plus_Tensor_addmm(
         c, nested_a, b.t(), 1, 1);
   } else {
-    const Tensor a_0213 = transform_0213(a);
-    auto a_ = a_0213.view({a_0213.size(0) * a_0213.size(1), a_0213.size(2)});
-    auto r_ = at::native::linear(a_, b, c);
-    return r_.view({a_0213.size(0), a_0213.size(1), r_.size(1)});
+    // Use fused permute + linear kernel to avoid intermediate .contiguous() copy
+    // Input 'a' has shape [batch, seq, heads, head_dim]
+    // Weight 'b' has shape [out_dim, heads*head_dim]
+    // Bias 'c' has shape [out_dim]
+    // Expected output: [batch, heads, seq, out_dim]
+    auto r_ = fused_permute_linear(a, b, c);
+    return r_;
   }
 }
 
